@@ -22,6 +22,22 @@ const startAudioButton = document.getElementById("start-audio");
 const midiChannelSelect = document.getElementById("midi-channel");
 const themeToggleButton = document.getElementById("theme-toggle");
 let selectedMidiChannel = "all";
+const KEYBOARD_NOTE_MAP = {
+  a: 60,
+  w: 61,
+  s: 62,
+  e: 63,
+  d: 64,
+  f: 65,
+  t: 66,
+  g: 67,
+  y: 68,
+  h: 69,
+  u: 70,
+  j: 71,
+  k: 72,
+};
+const activeKeyboardNotes = new Map();
 
 const STATUS_STATES = ["is-locked", "is-running", "is-error", "is-waiting", "is-playing", "is-stopped"];
 
@@ -38,6 +54,24 @@ async function handleStartAudio() {
   } catch (_error) {
     setStatus(audioStatus, "failed to start", "error");
   }
+}
+
+async function ensureAudioRunning() {
+  if (synth.audioContext && synth.audioContext.state === "running") {
+    return true;
+  }
+
+  try {
+    await synth.init();
+    if (synth.audioContext && synth.audioContext.state === "running") {
+      setStatus(audioStatus, "running", "running");
+      return true;
+    }
+  } catch (_error) {
+    setStatus(audioStatus, "failed to start", "error");
+  }
+
+  return false;
 }
 
 function updateClockStatusText() {
@@ -174,6 +208,59 @@ function handleMidiMessage(event) {
   }
 }
 
+function isTextEntryTarget(target) {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tagName = target.tagName.toLowerCase();
+  if (tagName === "textarea" || tagName === "select") return true;
+  if (tagName !== "input") return false;
+
+  const inputType = target.getAttribute("type")?.toLowerCase() || "text";
+  return inputType !== "range" && inputType !== "radio" && inputType !== "checkbox";
+}
+
+function releaseActiveKeyboardNotes() {
+  activeKeyboardNotes.forEach((voiceId) => {
+    synth.noteOff(voiceId);
+  });
+  activeKeyboardNotes.clear();
+}
+
+async function handleComputerKeyboardNoteOn(event) {
+  if (event.repeat || isTextEntryTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
+    return;
+  }
+
+  const key = event.key.toLowerCase();
+  const note = KEYBOARD_NOTE_MAP[key];
+  if (note === undefined || activeKeyboardNotes.has(key)) return;
+
+  event.preventDefault();
+  const audioReady = await ensureAudioRunning();
+  if (!audioReady) return;
+
+  const voiceId = `computer:${key}`;
+  activeKeyboardNotes.set(key, voiceId);
+  synth.noteOn(note, 100, voiceId);
+}
+
+function handleComputerKeyboardNoteOff(event) {
+  const key = event.key.toLowerCase();
+  const voiceId = activeKeyboardNotes.get(key);
+  if (!voiceId) return;
+  event.preventDefault();
+  activeKeyboardNotes.delete(key);
+  synth.noteOff(voiceId);
+}
+
+function bindComputerKeyboard() {
+  window.addEventListener("keydown", (event) => {
+    void handleComputerKeyboardNoteOn(event);
+  });
+  window.addEventListener("keyup", handleComputerKeyboardNoteOff);
+  window.addEventListener("blur", releaseActiveKeyboardNotes);
+}
+
 function init() {
   initThemeToggle();
   setStatus(audioStatus, "locked", "locked");
@@ -183,6 +270,7 @@ function init() {
   controls.bindControls(onParamChange);
   controls.buildCcMapTable();
   controls.bindCcDialog();
+  bindComputerKeyboard();
   initMidi({
     midiStatusEl: midiStatus,
     onMidiMessage: handleMidiMessage,

@@ -83,7 +83,7 @@ export class Synth {
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.audioContext = new AudioCtx();
+    this.audioContext = new AudioCtx({ latencyHint: "interactive" });
     this.masterGain = this.audioContext.createGain();
     this.masterGain.gain.value = this.params.masterVolume * this.expression;
     this.outputLimiter = this.audioContext.createDynamicsCompressor();
